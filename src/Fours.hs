@@ -8,6 +8,7 @@ import Control.Applicative
 import Control.Monad
 import Data.List
 import Data.Ratio
+import qualified Data.Set as Set
 import Math.Gamma
 
 data Options = Options
@@ -89,19 +90,42 @@ exactRoot k n
 instance Show Expr where
     show = showExpr show
 
--- Renders an expression, formatting each number with showNumber.
+-- Renders an expression with only the parentheses that order of operations
+-- needs, formatting each number with showNumber. The context passed to go is
+-- the precedence of the surrounding operator; postfix operators use 10.
 showExpr :: (Float -> String) -> Expr -> String
-showExpr showNumber = go
+showExpr showNumber = go 0
   where
-    go (Val x) = showNumber x
-    go (Fac x) = go x ++ "!"
-    go (Sqrt x) = go x ++ "SR"
-    go (Tqrt x) = go x ++ "CR"
-    go (Tree o l r) = case o of
-        Multiply -> "(" ++ go l ++ "*" ++ go r ++ ")"
-        Add -> "(" ++ go l ++ "+" ++ go r ++ ")"
-        Subtract -> "(" ++ go l ++ "-" ++ go r ++ ")"
-        Divide -> "(" ++ go l ++ "/" ++ go r ++ ")"
+    -- Spaces around binary operators keep "1 - -8" readable, but -4SR could
+    -- mean -(4SR), so a negative number keeps parentheses under a postfix.
+    go context (Val x) = parensIf (x < 0 && context >= 10) (showNumber x)
+    go _ (Fac x) = go 10 x ++ "!"
+    go _ (Sqrt x) = go 10 x ++ "SR"
+    go _ (Tqrt x) = go 10 x ++ "CR"
+    go context (Tree o l r) =
+        parensIf (context > prec o) $
+            go (prec o) l ++ " " ++ symbol o ++ " " ++ go (rightPrec o) r
+    parensIf True s = "(" ++ s ++ ")"
+    parensIf False s = s
+
+prec :: Op -> Int
+prec Add = 6
+prec Subtract = 6
+prec Multiply = 7
+prec Divide = 7
+
+-- Subtract and Divide are not associative, so a right operand of the same
+-- precedence keeps its parentheses: a-(b+c), a/(b*c).
+rightPrec :: Op -> Int
+rightPrec Subtract = 7
+rightPrec Divide = 8
+rightPrec o = prec o
+
+symbol :: Op -> String
+symbol Add = "+"
+symbol Subtract = "-"
+symbol Multiply = "*"
+symbol Divide = "/"
 
 -- Shows whole numbers without a trailing ".0".
 showWhole :: Float -> String
@@ -136,16 +160,30 @@ isCloseTo target value =
     not (isNaN value || isInfinite value) &&
         abs (value - target) <= 1e-6 * max 1 (abs target)
 
+-- Different trees can print the same once redundant parentheses are gone,
+-- such as (1+2)+3 and 1+(2+3), so each printed expression is kept once.
 solveWithOptions :: Options -> [Float] -> Float -> [String]
-solveWithOptions options numbers target
-    | useFloatingPoint options =
-        [ show expression ++ "=" ++ show value
-        | expression <- trees options numbers
-        , Just value <- [evalExpr expression]
-        , isCloseTo target value
-        ]
-    | otherwise =
-        [ showExpr showWhole expression ++ "=" ++ showWhole target
-        | expression <- trees options numbers
-        , evalExact expression == Just (toRational target)
-        ]
+solveWithOptions options numbers target =
+    [ expression ++ " = " ++ value | (expression, value) <- dedupOn fst solutions ]
+  where
+    solutions
+        | useFloatingPoint options =
+            [ (show expression, show value)
+            | expression <- trees options numbers
+            , Just value <- [evalExpr expression]
+            , isCloseTo target value
+            ]
+        | otherwise =
+            [ (showExpr showWhole expression, showWhole target)
+            | expression <- trees options numbers
+            , evalExact expression == Just (toRational target)
+            ]
+
+-- Keeps the first element for each key, preserving order.
+dedupOn :: Ord k => (a -> k) -> [a] -> [a]
+dedupOn key = go Set.empty
+  where
+    go _ [] = []
+    go seen (x:xs)
+        | key x `Set.member` seen = go seen xs
+        | otherwise = x : go (Set.insert (key x) seen) xs
