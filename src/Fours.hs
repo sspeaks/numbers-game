@@ -7,6 +7,7 @@ module Fours
 import Control.Applicative
 import Control.Monad
 import Data.List
+import Data.Ratio
 import Math.Gamma
 
 data Options = Options
@@ -37,16 +38,77 @@ evalExpr (Tree o l r) = case o of
   where left = evalExpr l
         right = evalExpr r
 
+-- Evaluates without floating point, using exact fractions. Intermediate
+-- results may be fractions; roots and factorials succeed only when the
+-- result is still exact.
+evalExact :: Expr -> Maybe Rational
+evalExact (Val x) = Just (toRational x)
+evalExact (Fac x) = evalExact x >>= \q -> do
+    n <- wholeNumber q
+    if n < 0 || n > maxFactorial then Nothing else Just (fromInteger (product [1..n]))
+evalExact (Sqrt x) = evalExact x >>= \q ->
+    if q < 0 then Nothing else rationalRoot 2 q
+evalExact (Tqrt x) = evalExact x >>= \q ->
+    (* signum q) <$> rationalRoot 3 (abs q)
+evalExact (Tree o l r) = do
+    left <- evalExact l
+    right <- evalExact r
+    case o of
+        Multiply -> Just (left * right)
+        Add -> Just (left + right)
+        Subtract -> Just (left - right)
+        Divide -> if right == 0 then Nothing else Just (left / right)
+
+-- 35! overflows Float, so float mode never matches past this either.
+maxFactorial :: Integer
+maxFactorial = 34
+
+wholeNumber :: Rational -> Maybe Integer
+wholeNumber q
+    | denominator q == 1 = Just (numerator q)
+    | otherwise = Nothing
+
+-- The k-th root of a non-negative fraction, if it is itself a fraction.
+rationalRoot :: Integer -> Rational -> Maybe Rational
+rationalRoot k q =
+    (%) <$> exactRoot k (numerator q) <*> exactRoot k (denominator q)
+
+-- The k-th root of a non-negative n, if it is a whole number.
+exactRoot :: Integer -> Integer -> Maybe Integer
+exactRoot _ 0 = Just 0
+exactRoot k n
+    | root ^ k == n = Just root
+    | otherwise = Nothing
+  where
+    root = newton (until (\x -> x ^ k > n) (* 2) 1)
+    -- Newton's method from above converges down to floor (n ** (1/k)).
+    newton x =
+        let y = ((k - 1) * x + n `div` (x ^ (k - 1))) `div` k
+        in if y >= x then x else newton y
+
 instance Show Expr where
-    show (Val x) = show x
-    show (Fac x) = show x ++ "!"
-    show (Sqrt x) = show x ++ "SR"
-    show (Tqrt x) = show x ++ "CR"
-    show t@(Tree o l r) = case o of
-        Multiply -> "(" ++ show l ++ "*" ++ show r ++ ")"
-        Add -> "(" ++ show l ++ "+" ++ show r ++ ")"
-        Subtract -> "(" ++ show l ++ "-" ++ show r ++ ")"
-        Divide -> "(" ++ show l ++ "/" ++ show r ++ ")"
+    show = showExpr show
+
+-- Renders an expression, formatting each number with showNumber.
+showExpr :: (Float -> String) -> Expr -> String
+showExpr showNumber = go
+  where
+    go (Val x) = showNumber x
+    go (Fac x) = go x ++ "!"
+    go (Sqrt x) = go x ++ "SR"
+    go (Tqrt x) = go x ++ "CR"
+    go (Tree o l r) = case o of
+        Multiply -> "(" ++ go l ++ "*" ++ go r ++ ")"
+        Add -> "(" ++ go l ++ "+" ++ go r ++ ")"
+        Subtract -> "(" ++ go l ++ "-" ++ go r ++ ")"
+        Divide -> "(" ++ go l ++ "/" ++ go r ++ ")"
+
+-- Shows whole numbers without a trailing ".0".
+showWhole :: Float -> String
+showWhole x
+    | fromInteger n == x = show n
+    | otherwise = show x
+  where n = round x :: Integer
 
 splits xs = init . tail $ zip (inits xs) (tails xs)
 
@@ -69,23 +131,21 @@ trees options xs = do
     r <- trees options s
     combos options l r
 
-isAnswer :: Float -> Maybe Float -> Bool
-isAnswer _ Nothing = False
-isAnswer y (Just x) = x == y
-
-isAnswerWithOptions :: Options -> Float -> Maybe Float -> Bool
-isAnswerWithOptions options
-    | useFloatingPoint options = \target result ->
-        maybe False
-            (\value -> not (isNaN value || isInfinite value) &&
-                abs (value - target) <= 1e-6 * max 1 (abs target))
-            result
-    | otherwise = isAnswer
+isCloseTo :: Float -> Float -> Bool
+isCloseTo target value =
+    not (isNaN value || isInfinite value) &&
+        abs (value - target) <= 1e-6 * max 1 (abs target)
 
 solveWithOptions :: Options -> [Float] -> Float -> [String]
-solveWithOptions options numbers target =
-    [ show expression ++ "=" ++ show value
-    | expression <- trees options numbers
-    , Just value <- [evalExpr expression]
-    , isAnswerWithOptions options target (Just value)
-    ]
+solveWithOptions options numbers target
+    | useFloatingPoint options =
+        [ show expression ++ "=" ++ show value
+        | expression <- trees options numbers
+        , Just value <- [evalExpr expression]
+        , isCloseTo target value
+        ]
+    | otherwise =
+        [ showExpr showWhole expression ++ "=" ++ showWhole target
+        | expression <- trees options numbers
+        , evalExact expression == Just (toRational target)
+        ]

@@ -21,6 +21,11 @@ nix run github:sspeaks/numbers-game# -- --float 0.1 0.2 0.3
 cube root, and `--float` accepts decimal inputs and uses a small tolerance when
 comparing results to the target. Each option is independent.
 
+Without `--float`, the solver uses exact fractions instead of floating point.
+Intermediate results may be fractions, so `6 / (1 - 5/7)` reaches exactly 21,
+but the result must equal the target exactly. Roots are allowed only when they
+stay exact (`(9/4) SR` but not `2 SR`).
+
 ## Layout
 
 - `src/Fours.hs` and `app/Main.hs`: the solver and CLI, built by Nix. The
