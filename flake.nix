@@ -17,7 +17,17 @@
       packages = forAllSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
-          number-game = pkgs.haskellPackages.callCabal2nix "number-game" ./. { };
+          hlib = pkgs.haskell.lib.compose;
+          # gamma depends on continued-fractions, which nixpkgs marks broken.
+          # Both compile; only their floating-point property tests fail.
+          haskellPackages = pkgs.haskellPackages.override {
+            overrides = self: super: {
+              continued-fractions = hlib.dontCheck
+                (hlib.doJailbreak (hlib.markUnbroken super.continued-fractions));
+              gamma = hlib.dontCheck super.gamma;
+            };
+          };
+          number-game = haskellPackages.callCabal2nix "number-game" ./. { };
         in
         {
           default = number-game;

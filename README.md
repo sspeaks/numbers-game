@@ -20,3 +20,10 @@ nix run github:sspeaks/numbers-game# -- --float 0.1 0.2 0.3
 `--factorial` enables factorial, `--sqrt` enables square root, `--thrt` enables
 cube root, and `--float` accepts decimal inputs and uses a small tolerance when
 comparing results to the target. Each option is independent.
+
+## Layout
+
+- `src/Fours.hs` and `app/Main.hs`: the solver and CLI, built by Nix. The
+  solver builds expression trees and evaluates them directly.
+- `legacy/`: the original solver, which generates parenthesized strings and
+  parses them back with Parsec. Kept for reference only; it is not built.
